@@ -1,0 +1,378 @@
+using UnityEngine;
+
+public class PlayerMoves : MonoBehaviour
+{
+
+    //choose speed and jump force in inspector
+
+    public float RunSpeed = 10f;
+    public float crouchSpeed = 2f;
+    public float movementSpeed = 5f;
+    public float jumpheight = 10f;
+
+    public float wallSlideSpeed = 2f;
+    public float wallJumpForce = 10f;
+ 
+
+    // ground-wall check into inspector
+    public Transform groundCheck;
+    public Transform wallCheck;
+    public LayerMask groundLayer;
+    public LayerMask wallLayer;
+
+    public float groundCheckRadius = 0.2f;
+    public float wallCheckRadius = 0.4f;
+
+    //private variables to call
+    private Rigidbody2D body2d;
+    private Animator animator;
+    private float Horizontal;
+
+    public Collider2D standingCollider;
+    public Collider2D crouchCollider;
+
+
+    private bool isCrouching;
+    private bool isGrounded;
+    private bool isOnWall;
+    private bool isWallSliding;
+
+    private Vector3 OriginalScale; //stores the characters scale
+
+    [SerializeField] bool crouch;
+
+    [SerializeField] bool isRunning = false;
+
+    bool isFacingRight = true;
+
+    private bool isWallJumping = false;
+
+    private float wallJumpTime = 0.2f;
+    private float wallJumpCounter;
+    void Start()
+    {
+        body2d = GetComponent<Rigidbody2D>();
+        animator = GetComponent<Animator>();
+        OriginalScale = transform.localScale; //intial scale is (2, 2, 2)
+        isFacingRight = OriginalScale.x > 0;
+
+        Collider2D[] colliders = GetComponents<Collider2D>();
+
+        if (colliders.Length >= 2)
+        {
+            // Assume the first collider is standing, second is crouch
+            standingCollider = colliders[0];
+            crouchCollider = colliders[1];
+        }
+        else if (colliders.Length == 1)
+        {
+            // If only one collider, use it for both (not ideal but works)
+            standingCollider = colliders[0];
+            crouchCollider = colliders[0];
+            Debug.LogWarning("Only one collider found. Add a second collider for crouching.");
+        }
+        else
+        {
+            Debug.LogError("No colliders found on player! Adding a BoxCollider2D.");
+            // Add a collider if none exists
+            standingCollider = gameObject.AddComponent<BoxCollider2D>();
+            crouchCollider = standingCollider;
+        }
+        // Initialize colliders
+        if (standingCollider == null)
+            standingCollider = GetComponent<Collider2D>();
+
+        // Make sure colliders are properly set up
+        if (standingCollider != null)
+            standingCollider.enabled = true;
+        if (crouchCollider != null)
+            crouchCollider.enabled = false;
+
+    }
+    void Update()
+    {
+        // Check ground and wall status
+        CheckGroundAndWall();
+
+        // Left/right movement 
+        float moveInput = Input.GetAxis("Horizontal");
+
+        //RUN logic
+        if (Input.GetKeyDown(KeyCode.LeftShift))
+            isRunning = true;
+        if (Input.GetKeyUp(KeyCode.LeftShift))
+            isRunning = false;
+
+        //Crouch Logic
+        if (Input.GetKeyDown(KeyCode.LeftControl) || Input.GetKeyDown(KeyCode.C))
+            crouch = true;
+        else if (Input.GetKeyUp(KeyCode.LeftControl) || Input.GetKeyUp(KeyCode.C))
+            crouch = false;
+
+        CheckGroundAndWall();
+        HandleCrouch();
+
+
+
+        // Apply movement (only if not wall jumping)
+        if (!isWallJumping)
+        {
+            float currentSpeed = isRunning ? RunSpeed : movementSpeed;
+            // Reduce speed when crouching
+            if (isCrouching)
+                currentSpeed = crouchSpeed;
+
+            body2d.linearVelocity = new Vector2(moveInput * currentSpeed, body2d.linearVelocity.y);
+        }
+        {
+
+
+
+
+
+
+            // Flip character based on movement
+            if (moveInput > 0.1f && !isFacingRight)
+            {
+                Flip();
+            }
+            else if (moveInput < -0.1f && isFacingRight)
+            {
+                Flip();
+            }
+
+        }
+        // Check for wall sliding
+     
+        if (isWallJumping)
+        {
+            wallJumpCounter -= Time.deltaTime;
+            if (wallJumpCounter <= 0)
+                isWallJumping = false;
+        }
+
+        // Only jump when grounded
+        if (Input.GetKeyDown(KeyCode.Space))
+        {
+            if (isGrounded && !isCrouching) //dont jump if crouched but is on ground
+            {
+                //normal jump 
+                body2d.linearVelocity = new Vector2(body2d.linearVelocity.x, jumpheight);
+            }
+            else if (isWallSliding)
+            {
+                //WallJump
+                WallJump();
+            }
+        }
+        //calling methods in update
+
+        
+     
+        SetAnimation(moveInput);
+    }
+    private void CheckGroundAndWall()
+    {
+        // Check if grounded
+        isGrounded = Physics2D.OverlapCircle(groundCheck.position, groundCheckRadius, groundLayer);
+
+        // Check if on wall
+        isOnWall = Physics2D.OverlapCircle(wallCheck.position, wallCheckRadius, wallLayer);
+    }
+
+    private void HandleCrouch ()
+    {
+        // Only allow crouching when grounded
+        if (isGrounded)
+        {
+            if (crouch && !isCrouching)
+            {
+                // Start crouching
+                isCrouching = true;
+                if (standingCollider != null)
+                    standingCollider.enabled = false;
+                if (crouchCollider != null)
+                    crouchCollider.enabled = true;
+            }
+            else if (!crouch && isCrouching)
+            {
+                // Stop crouching - check if there's room to stand up
+                if (CanStandUp())
+                {
+                    isCrouching = false;
+                    if (standingCollider != null)
+                        standingCollider.enabled = true;
+                    if (crouchCollider != null)
+                        crouchCollider.enabled = false;
+                }
+            }
+        }
+        else
+        {
+            // Auto-stand when in air
+            if (isCrouching)
+            {
+                isCrouching = false;
+                if (standingCollider != null)
+                    standingCollider.enabled = true;
+                if (crouchCollider != null)
+                    crouchCollider.enabled = false;
+            }
+        }
+    }
+    private bool CanStandUp()
+    {
+        // If we don't have a standing collider, we can always "stand up"
+        if (standingCollider == null)
+            return true;
+
+        // Get the bounds of the standing collider
+        Bounds standingBounds = standingCollider.bounds;
+
+        // Calculate check positions - we'll check above the crouch collider
+        Vector2 checkStart = transform.position;
+
+        // Adjust the check height based on your character size
+        float checkHeight = standingBounds.size.y;
+        float checkWidth = standingBounds.size.x * 0.8f; // Slightly smaller than actual collider
+
+        // Cast a box to see if there's enough space to stand
+        RaycastHit2D hit = Physics2D.BoxCast(
+            checkStart,
+            new Vector2(checkWidth, 0.1f), // Thin box that covers the area we need
+            0f,
+            Vector2.up,
+            checkHeight,
+            groundLayer
+        );
+
+        // If we hit something, there's not enough space to stand
+        return hit.collider == null;
+    }
+    void Move(float dir, bool jumpFlag, bool crouchFlag)
+
+    #region jump n crouch
+    {
+        //if pressed crouch, disable Standing Colider + animate Crouch
+        //reduce speed
+        //if released resume original speed
+
+        //enable the standing collider + disable crouch animation 
+        if (isGrounded)
+
+        {
+            standingCollider.enabled = !crouchFlag;
+
+            if (crouchFlag)
+            {
+                standingCollider.enabled = false;
+            }
+            else
+            {
+                standingCollider.enabled = true;
+            }
+        }
+
+
+
+
+        if (isGrounded && jumpFlag)
+        {
+            isGrounded = false;
+            jumpFlag = false;
+            // Add jump force
+            body2d.AddForce(new Vector3(0f, jumpheight));
+        }
+    }
+    #endregion
+
+    private void FixedUpdate()
+    {
+        isGrounded = Physics2D.OverlapCircle(groundCheck.position, groundCheckRadius, groundLayer);
+       
+    }
+
+    private void ChecheckWallSlide()
+    {
+        // Wall sliding conditions: on wall layer, not grounded, and falling
+        if (isOnWall && !isGrounded && Horizontal !=0f )
+        {
+            isWallSliding = true;
+            body2d.linearVelocity = new Vector2(body2d.linearVelocityX, Mathf.Clamp(body2d.linearVelocityY, -wallSlideSpeed, float.MaxValue));
+
+
+            // Limit fall speed to wall slide speed
+            
+            if(isOnWall && isGrounded && Horizontal != 0f)
+            {
+                isWallSliding = false;
+                body2d.linearVelocity = new Vector2(body2d.linearVelocity.x, -wallSlideSpeed);
+            }
+        }
+      
+        
+    }
+
+    private void WallJump()
+    {
+        isWallJumping = true;
+        wallJumpCounter = wallJumpTime;
+
+        // Calculate wall jump direction - push away from wall
+        float wallJumpDirection = isFacingRight ? -1f : 1f;
+
+        // Apply wall jump force (away from wall + upward)
+        body2d.linearVelocity = new Vector2(wallJumpDirection * wallJumpForce, jumpheight);
+
+        // Flip character away from wall
+        Flip();
+    }
+
+    private void Flip()
+    {
+        //switch the way the player is facing
+        isFacingRight = !isFacingRight;
+        // Flip the scale
+        Vector3 newScale = transform.localScale;
+        newScale.x = Mathf.Abs(newScale.x) * (isFacingRight ? 1 : -1);
+        transform.localScale = newScale;
+
+        // Update the OriginalScale reference
+        OriginalScale = transform.localScale;
+    }
+    private void SetAnimation(float moveInput)
+    {
+
+
+        if (isGrounded)
+        {
+            if (isCrouching)
+            {
+                animator.Play("Player_Crouch");
+            }
+            else if (Mathf.Abs(moveInput) < 0.1f) // Using small threshold instead of exact 0
+            {
+                animator.Play("Player_Idle");
+            }
+            else
+            {
+                animator.Play("Player_Run");
+            }
+        }
+        else
+        {
+            if (isWallSliding)
+            {
+                animator.Play("Player_WallSlide"); // need to add animation
+            }
+            else if (body2d.linearVelocity.y > 0.1f) // Small threshold for jump
+            {
+                animator.Play("Player_Jump");
+            }
+            else if (body2d.linearVelocity.y < -0.1f) // Small threshold for fall
+            {
+                animator.Play("Player_Fall");
+            }
+        }
+    }
+}
